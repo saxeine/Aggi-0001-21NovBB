@@ -1,47 +1,133 @@
 rules_version = '2';
+
+// ---------------------------------------------------------------------------
+// Firestore security rules
+// ---------------------------------------------------------------------------
+//
+// HISTORY: every collection below (except travel_intell_reports) previously used
+// `allow read, write: if true`, i.e. world-readable and world-writable given the
+// project id + web API key that ship in the public client bundle. That exposed
+// session documents, uploaded sources and financial holdings to anyone.
+//
+// MODEL: the app signs users in anonymously (services/firebase.ts), which gives
+// every browser profile a stable uid. Ownership is recorded as an `ownerId`
+// field on each document and compared against request.auth.uid.
+//
+// ROLLOUT — read before deploying:
+//   1. Documents written by older clients have no `ownerId` field. They become
+//      unreadable under these rules. Either accept that (local IndexedDB is the
+//      primary store, so nothing is lost locally) or run the one-off backfill in
+//      aDOCS/FIRESTORE-MIGRATION.md first.
+//   2. Anonymous uids do not survive a cleared cache or a new device, so a user
+//      who clears storage loses cloud access to their old documents. Migrating
+//      to real auth (email / Google) is the durable fix; the rules below need no
+//      change when that happens because they key on request.auth.uid.
+//   3. Deploy with `firebase deploy --only firestore:rules` and verify with the
+//      emulator suite before pointing production at it.
+// ---------------------------------------------------------------------------
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Default-deny safety net
+
+    // Default deny — anything not matched below is inaccessible.
     match /{document=**} {
       allow read, write: if false;
     }
 
+    // --- helpers -----------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Owned documents: the stored ownerId must match the caller, and on create
+    // the incoming ownerId must be set to the caller (prevents spoofing).
+    function ownsExisting() {
+      return isSignedIn() && resource.data.ownerId == request.auth.uid;
+    }
+
+    function ownsIncoming() {
+      return isSignedIn() && request.resource.data.ownerId == request.auth.uid;
+    }
+
+    // ---------------------------------------------------------------------
+    // Session workspaces (uploaded sources, chat history, mind maps)
+    // ---------------------------------------------------------------------
     match /sessions/{sessionId} {
-      allow read, write: if true;
+      allow read:   if ownsExisting();
+      allow create: if ownsIncoming();
+      allow update: if ownsExisting() && ownsIncoming();
+      allow delete: if ownsExisting();
     }
 
-    match /test/{documentId} {
-      allow read: if true;
-    }
-
+    // ---------------------------------------------------------------------
+    // Portfolio holdings — financial data, owner-scoped only
+    // ---------------------------------------------------------------------
     match /crypto_holdings/{holdingId} {
-      allow read, write: if true;
+      allow read:   if ownsExisting();
+      allow create: if ownsIncoming();
+      allow update: if ownsExisting() && ownsIncoming();
+      allow delete: if ownsExisting();
     }
 
     match /stock_holdings/{holdingId} {
-      allow read, write: if true;
+      allow read:   if ownsExisting();
+      allow create: if ownsIncoming();
+      allow update: if ownsExisting() && ownsIncoming();
+      allow delete: if ownsExisting();
     }
 
     match /forex_holdings/{holdingId} {
-      allow read, write: if true;
+      allow read:   if ownsExisting();
+      allow create: if ownsIncoming();
+      allow update: if ownsExisting() && ownsIncoming();
+      allow delete: if ownsExisting();
     }
 
+    // ---------------------------------------------------------------------
+    // Settings / preferences — user-scoped. Note: device preferences are now
+    // stored locally only (services/storage.ts), so this collection should stay
+    // empty for current clients; the rules exist for older/other clients.
+    // ---------------------------------------------------------------------
     match /settings/{settingId} {
-      allow read, write: if true;
+      allow read:   if ownsExisting();
+      allow create: if ownsIncoming();
+      allow update: if ownsExisting() && ownsIncoming();
+      allow delete: if ownsExisting();
     }
 
     match /user_preferences/{prefId} {
-      allow read, write: if true;
+      allow read:   if ownsExisting();
+      allow create: if ownsIncoming();
+      allow update: if ownsExisting() && ownsIncoming();
+      allow delete: if ownsExisting();
     }
 
+    // ---------------------------------------------------------------------
+    // Storyboards
+    // ---------------------------------------------------------------------
     match /storyboards/{storyboardId} {
-      allow read, write: if true;
+      allow read:   if ownsExisting();
+      allow create: if ownsIncoming();
+      allow update: if ownsExisting() && ownsIncoming();
+      allow delete: if ownsExisting();
     }
 
+    // ---------------------------------------------------------------------
+    // Travel intelligence reports (already correctly scoped; kept as-is)
+    // ---------------------------------------------------------------------
     match /travel_intell_reports/{reportId} {
-      allow create: if request.auth != null && request.resource.data.userId == request.auth.uid;
-      allow read, delete: if request.auth != null && resource.data.userId == request.auth.uid;
+      allow create: if request.auth != null
+                    && request.resource.data.userId == request.auth.uid;
+      allow read, delete: if request.auth != null
+                    && resource.data.userId == request.auth.uid;
       allow update: if false;
+    }
+
+    // ---------------------------------------------------------------------
+    // Connectivity probe used by services/firebase.ts. Read-only, no payload.
+    // ---------------------------------------------------------------------
+    match /test/{documentId} {
+      allow read: if true;
     }
   }
 }

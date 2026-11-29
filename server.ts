@@ -4,10 +4,25 @@ import path from 'path';
 import fs from 'fs';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
-import { createMaggiRouter } from './server/maggiRoutes';
+import { createMaggiRouter, blockPrivateHost } from './server/maggiRoutes';
 
 const app = express();
 app.use(express.json({ limit: '50mb' }));
+
+/**
+ * Baseline security headers. The app renders AI-generated HTML inside sandboxed
+ * iframes, so a full CSP is intentionally not applied here — a wrong CSP silently
+ * breaks previews. These headers are safe and close the easy wins:
+ *  - nosniff stops MIME confusion on uploaded/generated content
+ *  - frame-ancestors is left open because the app is embedded in the Arena preview
+ *  - no referrer leakage to third-party CDNs
+ */
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+  next();
+});
 
 // MAGGI RAG engine routes (chat/embeddings/extraction). Mounted before Vite so
 // the dev middleware never swallows them.
@@ -68,46 +83,90 @@ const formatGeminiError = (error: any) => {
   return msg || 'An unknown error occurred with the Gemini API';
 };
 
-let lastRequestTime = 0;
-const MIN_REQUEST_SPACING = 3000; // 3 seconds spacing to help stay within rate limits
-const queue: (() => Promise<void>)[] = [];
-let activeRequests = 0;
-const MAX_CONCURRENT = 1;
+/**
+ * Request shaping for the legacy Gemini path.
+ *
+ * Previously this was ONE process-global slot (`MAX_CONCURRENT = 1`) with a
+ * 3000ms floor between *every* request, so concurrent users serialised behind
+ * each other and one stalled request blocked everybody. Now:
+ *   - the throttle is scoped per client (x-gemini-key / IP), so a heavy user
+ *     can't starve anyone else;
+ *   - the floor is shorter and only applies within a single client;
+ *   - the concurrency slot is released even if the task throws before awaiting.
+ */
+const MIN_REQUEST_SPACING = Number(process.env.GEMINI_MIN_SPACING_MS) || 1200;
+const MAX_CONCURRENT_PER_CLIENT = Number(process.env.GEMINI_MAX_CONCURRENT) || 2;
+const MAX_GLOBAL_CONCURRENT = Number(process.env.GEMINI_MAX_GLOBAL) || 8;
 
-const processQueue = () => {
-  if (activeRequests < MAX_CONCURRENT && queue.length > 0) {
-    activeRequests++;
-    const task = queue.shift();
-    task?.();
-  }
+type QueueClient = {
+  queue: (() => Promise<void>)[];
+  active: number;
+  lastRequestTime: number;
+};
+const clientQueues = new Map<string, QueueClient>();
+let globalActive = 0;
+
+const clientKeyFor = (req?: express.Request): string => {
+  const key = req?.headers['x-gemini-key'] as string | undefined;
+  if (key) return `key:${key.slice(-8)}`;
+  const ip = (req?.headers['x-forwarded-for'] as string | undefined)?.split(',')[0]?.trim()
+    || req?.socket?.remoteAddress
+    || 'unknown';
+  return `ip:${ip}`;
 };
 
-const runInQueue = async <T>(fn: () => Promise<T>): Promise<T> => {
-  return new Promise((resolve, reject) => {
+const runInQueue = async <T>(fn: () => Promise<T>, req?: express.Request): Promise<T> => {
+  const key = clientKeyFor(req);
+  let client = clientQueues.get(key);
+  if (!client) {
+    client = { queue: [], active: 0, lastRequestTime: 0 };
+    clientQueues.set(key, client);
+  }
+  const c = client;
+
+  const pump = () => {
+    if (c.active >= MAX_CONCURRENT_PER_CLIENT) return;
+    if (globalActive >= MAX_GLOBAL_CONCURRENT) return;
+    if (!c.queue.length) return;
+    c.active++;
+    globalActive++;
+    const task = c.queue.shift();
+    task?.();
+  };
+
+  return new Promise<T>((resolve, reject) => {
     const task = async () => {
-      const now = Date.now();
-      const timeSinceLast = now - lastRequestTime;
-      if (timeSinceLast < MIN_REQUEST_SPACING) {
-        const delay = MIN_REQUEST_SPACING - timeSinceLast;
-        await new Promise(res => setTimeout(res, delay));
-      }
-      lastRequestTime = Date.now();
       try {
-        const result = await fn();
-        resolve(result);
+        const now = Date.now();
+        const wait = c.lastRequestTime + MIN_REQUEST_SPACING - now;
+        if (wait > 0) await new Promise((res) => setTimeout(res, wait));
+        c.lastRequestTime = Date.now();
+        resolve(await fn());
       } catch (e) {
         reject(e);
       } finally {
-        activeRequests--;
-        processQueue();
+        // Always release both slots, even on synchronous throws.
+        c.active = Math.max(0, c.active - 1);
+        globalActive = Math.max(0, globalActive - 1);
+        if (!c.queue.length && c.active === 0) clientQueues.delete(key);
+        pump();
+        for (const other of clientQueues.values()) {
+          if (other.queue.length && other.active < MAX_CONCURRENT_PER_CLIENT && globalActive < MAX_GLOBAL_CONCURRENT) {
+            // let a stalled client's completion unblock others
+            const t = other.queue.shift();
+            if (t) {
+              other.active++;
+              globalActive++;
+              t();
+            }
+          }
+        }
       }
     };
-
-    queue.push(task);
-    processQueue();
+    c.queue.push(task);
+    pump();
   });
 };
-
 
 // Retry wrapper for API calls
 const callWithRetry = async <T>(fn: () => Promise<T>, retries = 2, delay = 2000): Promise<T> => {
@@ -163,13 +222,14 @@ const generateContentWithFallback = async (
   ai: ReturnType<typeof getAiClient>,
   params: any,
   retries = 2,
-  delay = 1500
+  delay = 1500,
+  req?: express.Request
 ): Promise<any> => {
   const originalModel = params.model || "";
   try {
     return await runInQueue(async () => await callWithRetry(async () => {
       return await ai.models.generateContent(params);
-    }, retries, delay));
+    }, retries, delay), req);
   } catch (error: any) {
     const msg = error.message || JSON.stringify(error) || "";
     const isServiceIssue = msg.includes("503") || 
@@ -192,7 +252,7 @@ const generateContentWithFallback = async (
           console.log(`[Routing] Primary model ${originalModel} had issue (${msg.substring(0, 40)}...). Trying fallback ${fallbackModel}...`);
           try {
             const fallbackParams = { ...params, model: fallbackModel };
-            return await runInQueue(async () => await ai.models.generateContent(fallbackParams));
+            return await runInQueue(async () => await ai.models.generateContent(fallbackParams), req);
           } catch (fbErr: any) {
             console.log(`[Routing] Fallback model ${fallbackModel} failed: ${fbErr.message || fbErr}`);
           }
@@ -271,7 +331,7 @@ Format Instructions:
     const response = await generateContentWithFallback(ai, {
       model: 'gemini-3.8-flash',
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    });
+    }, 2, 1500, req);
 
     res.json({ script: response.text });
   } catch (err: any) {
@@ -313,7 +373,7 @@ Each object must have the fields: "sceneNo", "shotNo", "shotType", "duration", "
       config: {
         responseMimeType: 'application/json'
       }
-    });
+    }, 2, 1500, req);
 
     let cleanText = response.text || '';
     cleanText = cleanText.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
@@ -369,6 +429,13 @@ app.post('/api/custom-ai', async (req, res) => {
 
     const fullUrl = `${cleanBaseUrl}${cleanApiPath}`;
 
+    // SSRF guard: the client controls both the destination and the bearer token
+    // that gets attached to it, so this endpoint must never reach private hosts.
+    const blocked = blockPrivateHost(fullUrl);
+    if (blocked) {
+      return res.status(400).json({ error: `Base URL rejected: ${blocked}` });
+    }
+
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
     };
@@ -382,11 +449,19 @@ app.post('/api/custom-ai', async (req, res) => {
       messages: messages || [],
     };
 
-    const response = await fetch(fullUrl, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 120_000);
+    let response: Response;
+    try {
+      response = await fetch(fullUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
 
     if (!response.ok) {
       const errorText = await response.text();
@@ -431,7 +506,7 @@ app.post('/api/gemini/bring-to-life', async (req, res) => {
     const response = await generateContentWithFallback(ai, {
         model: finalModelName,
         contents: [{ role: 'user', parts: parts }],
-    });
+    }, 2, 1500, req);
 
     let html = response.text || "";
     html = html.replace(/```html/gi, '').replace(/```/gi, '').trim();
@@ -456,7 +531,7 @@ app.post('/api/gemini/generate', async (req, res) => {
         model: finalModel,
         contents,
         config,
-    });
+    }, 2, 1500, req);
     
     const jsonResponse = JSON.parse(JSON.stringify(response));
     try {
@@ -520,7 +595,7 @@ app.post('/api/gemini/proxy', async (req, res) => {
     
     let result;
     if (method === 'generateContent' || method === 'generateContentStream') {
-      const resp = await generateContentWithFallback(ai, params);
+      const resp = await generateContentWithFallback(ai, params, 2, 1500, req);
       const jsonResp = JSON.parse(JSON.stringify(resp));
       try {
         jsonResp.text = resp.text;
@@ -589,13 +664,17 @@ const fetchWithCache = async (cacheKey: string, fetcher: () => Promise<any>) => 
     return { data: entry.data, source: 'cache' };
   }
 
-  // If a request is already in progress, wait for it
-  if (inFlightRequests[cacheKey]) {
+  // If a request is already in progress, wait for it.
+  // NOTE: the stored value is a Promise, which is always truthy — use an own-key
+  // check rather than a bare truthiness test (previously flagged as TS2801).
+  if (Object.prototype.hasOwnProperty.call(inFlightRequests, cacheKey)) {
     try {
       const data = await inFlightRequests[cacheKey];
       return { data, source: 'coalesced' };
     } catch (e) {
-      // If the coalesced request failed, we might still have stale data
+      // A failed coalesced request must not leave a rejected promise in the map,
+      // otherwise every later call for this key awaits a permanently-rejected value.
+      delete (inFlightRequests as Record<string, unknown>)[cacheKey];
     }
   }
 
@@ -836,7 +915,7 @@ Only output the raw JSON array of objects.`;
       config: {
         responseMimeType: 'application/json'
       }
-    });
+    }, 2, 1500, req);
 
     const text = response.text;
     if (text) {
@@ -1063,7 +1142,7 @@ async function setupVite() {
 }
 
 setupVite().then(() => {
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);
   });

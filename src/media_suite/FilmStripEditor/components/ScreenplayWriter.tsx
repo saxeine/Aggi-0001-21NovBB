@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { 
   X, Sparkles, Send, FileText, Download, Copy, Play, ArrowRight, RefreshCw, Check
 } from 'lucide-react';
-import { cn } from '../utils/cn';
+import { cn } from '../../shared/utils/cn';
 
 interface ScreenplayWriterProps {
   onClose: () => void;

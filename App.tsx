@@ -883,7 +883,7 @@ ${payload?.instruction ? `\nUSER SPECIFIC INSTRUCTIONS:\n${payload.instruction}\
      }
      try {
         const model = settings.model || 'gemini-3.8-flash';
-        const cacheName = (toolId === 'youtube_transcript' || toolId === 'text_summarizer') ? undefined : activeSession.geminiCacheName;
+        const cacheName = (toolId === 'youtube_transcript' || toolId === 'text_summarizer') ? undefined : activeSession?.geminiCacheName;
         
         let code = "";
         
@@ -1637,7 +1637,7 @@ ${payload?.instruction ? `\nUSER SPECIFIC INSTRUCTIONS:\n${payload.instruction}\
 
       <div 
           className={`
-            relative z-30 flex flex-col md:flex-row h-full transition-all duration-500 ease-[cubic-bezier(0.25,0.8,0.25,1)]
+            relative z-30 flex flex-col md:flex-row h-full transition-all duration-500 ease-in-out
             ${isMindMapOpen ? 'absolute top-0 bottom-0 shadow-2xl border-r border-app-border bg-app-bg/95 backdrop-blur-md' : 'w-full'}
             ${isMindMapOpen ? (isMainPanelCollapsed ? '-translate-x-full' : 'translate-x-0') : ''}
           `}

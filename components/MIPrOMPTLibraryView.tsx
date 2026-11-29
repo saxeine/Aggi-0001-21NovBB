@@ -63,7 +63,7 @@ const MIPrOMPTLibraryView: React.FC<MIPrOMPTLibraryViewProps> = ({ miprompts, on
 
   useEffect(() => {
     loadUserPreference('mipromptViewMode').then(saved => {
-      if (saved) setViewMode(saved);
+      if (saved) setViewMode(saved as 'sql' | 'icon' | 'compact' | 'strip');
     });
   }, []);
 

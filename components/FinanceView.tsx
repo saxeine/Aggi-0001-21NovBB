@@ -246,7 +246,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({ onBack }) => {
 
   useEffect(() => {
     loadUserPreference('financePanelSize').then(saved => {
-      if (saved) setPanelSize(saved);
+      if (saved) setPanelSize(saved as 'large' | 'strip');
     });
   }, []);
   const [localTheme, setLocalTheme] = useState<ThemeKey>(() => {

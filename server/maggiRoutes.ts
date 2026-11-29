@@ -129,7 +129,44 @@ const relayOpenAiStream = async (
   }
 };
 
-const blockPrivateHost = (rawUrl: string): string | null => {
+/**
+ * SSRF guard for every client-supplied URL (extraction targets AND provider
+ * base URLs). Returns an error string when the target must be refused.
+ *
+ * Threat model: the browser controls these URLs, so without a guard the server
+ * becomes an open proxy into the private network and cloud metadata service.
+ *
+ * Loopback / RFC1918 targets stay allowed because MAGGI's headline use case is
+ * a self-hosted FreeLLMAPI or Ollama on localhost — but only when the operator
+ * opts in via MAGGI_ALLOW_PRIVATE_HOSTS=1 (default: allow, documented in
+ * .env.example). Set it to 0 for any public deployment to hard-block them.
+ */
+const ALLOW_PRIVATE_HOSTS = process.env.MAGGI_ALLOW_PRIVATE_HOSTS !== '0';
+
+/** Always refused, regardless of the private-host setting. */
+const HARD_BLOCKED_HOSTS = new Set([
+  '169.254.169.254',        // AWS/GCP/Azure metadata
+  'metadata.google.internal',
+  'metadata.goog',
+  '100.100.100.200',        // Alibaba metadata
+  'fd00:ec2::254',          // AWS IPv6 metadata
+]);
+
+const isPrivateOrLoopback = (host: string): boolean => {
+  const h = host.replace(/^\[|\]$/g, '').toLowerCase();
+  if (h === 'localhost' || h.endsWith('.localhost') || h === '0.0.0.0') return true;
+  if (h === '::1' || h === '::' || h === '[::1]') return true;
+  if (/^127\./.test(h)) return true;
+  if (/^10\./.test(h)) return true;
+  if (/^192\.168\./.test(h)) return true;
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;
+  if (/^169\.254\./.test(h)) return true;
+  if (/^f[cd][0-9a-f]{2}:/i.test(h)) return true;  // IPv6 ULA fc00::/7
+  if (/^fe80:/i.test(h)) return true;             // IPv6 link-local
+  return false;
+};
+
+export const blockPrivateHost = (rawUrl: string): string | null => {
   let url: URL;
   try {
     url = new URL(rawUrl);
@@ -137,10 +174,28 @@ const blockPrivateHost = (rawUrl: string): string | null => {
     return 'Invalid URL';
   }
   if (!['http:', 'https:'].includes(url.protocol)) return 'Only http(s) URLs are supported';
-  const host = url.hostname.toLowerCase();
-  if (host === 'localhost' || host === '0.0.0.0' || host === '[::1]') return null; // allowed: self-hosted docs
-  if (host === '169.254.169.254' || host === 'metadata.google.internal') return 'Blocked URL host';
-  if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) return null; // LAN docs are fine
+
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+
+  if (HARD_BLOCKED_HOSTS.has(host)) return 'Blocked URL host (cloud metadata endpoint)';
+
+  // Numeric/hex/octal host obfuscation (http://2130706433/, http://0xA9FEA9FE/,
+  // http://0251.0376.0251.0376/) is normalised to dotted-quad by the WHATWG URL
+  // parser, so the checks above already catch it. IPv4-mapped IPv6
+  // (http://[::ffff:a9fe:a9fe]/) is NOT normalised to dotted form, so unwrap it.
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(host);
+  if (mapped) {
+    const hi = parseInt(mapped[1], 16);
+    const lo = parseInt(mapped[2], 16);
+    const dotted = `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`;
+    if (HARD_BLOCKED_HOSTS.has(dotted)) return 'Blocked URL host (cloud metadata endpoint)';
+    if (/^(169\.254\.|127\.)/.test(dotted)) return 'Blocked URL host';
+    if (!ALLOW_PRIVATE_HOSTS && isPrivateOrLoopback(dotted)) return 'Blocked URL host: private/loopback addresses are disabled';
+  }
+
+  if (isPrivateOrLoopback(host) && !ALLOW_PRIVATE_HOSTS) {
+    return 'Blocked URL host: private/loopback addresses are disabled (MAGGI_ALLOW_PRIVATE_HOSTS=0)';
+  }
   return null;
 };
 
@@ -228,6 +283,12 @@ export const createMaggiRouter = (): Router => {
           return;
         }
 
+        const blockedChat = blockPrivateHost(resolvedBase);
+        if (blockedChat) {
+          res.status(400).json({ error: `Base URL rejected: ${blockedChat}`, code: 'BLOCKED_BASE_URL' });
+          return;
+        }
+
         const timeout = withTimeout(stream ? 180_000 : 120_000);
         let upstream: Response;
         try {
@@ -284,6 +345,11 @@ export const createMaggiRouter = (): Router => {
       // ---- Ollama (direct) ----
       if (provider === 'ollama') {
         const resolvedBase = (baseUrl || 'http://localhost:11434').replace(/\/+$/, '');
+        const blockedOllama = blockPrivateHost(resolvedBase);
+        if (blockedOllama) {
+          res.status(400).json({ error: `Ollama URL rejected: ${blockedOllama}`, code: 'BLOCKED_BASE_URL' });
+          return;
+        }
         const timeout = withTimeout(120_000);
         const upstream = await fetch(`${resolvedBase}/api/chat`, {
           method: 'POST',
@@ -374,6 +440,11 @@ export const createMaggiRouter = (): Router => {
         const resolvedKey = apiKey || FREELLM_ENV.apiKey || '';
         if (!resolvedBase) {
           res.status(400).json({ error: 'No base URL for embeddings.' });
+          return;
+        }
+        const blockedEmbed = blockPrivateHost(resolvedBase);
+        if (blockedEmbed) {
+          res.status(400).json({ error: `Embeddings base URL rejected: ${blockedEmbed}` });
           return;
         }
         const upstream = await fetch(`${resolvedBase}/embeddings`, {
@@ -514,6 +585,11 @@ export const createMaggiRouter = (): Router => {
     try {
       if (provider === 'ollama') {
         const base = (baseUrl || 'http://localhost:11434').replace(/\/+$/, '');
+        const blockedProbeOllama = blockPrivateHost(base);
+        if (blockedProbeOllama) {
+          res.json({ ok: false, detail: `Ollama URL rejected: ${blockedProbeOllama}` });
+          return;
+        }
         const timeout = withTimeout(8000);
         const upstream = await fetch(`${base}/api/tags`, { signal: timeout.signal });
         timeout.clear();
@@ -541,6 +617,11 @@ export const createMaggiRouter = (): Router => {
           ok: false,
           detail: 'No base URL. Start FreeLLMAPI (`npx freellmapi` → http://localhost:3001) and set it above, or set FREELLMAPI_BASE_URL.',
         });
+        return;
+      }
+      const blockedProbe = blockPrivateHost(base);
+      if (blockedProbe) {
+        res.json({ ok: false, detail: `Base URL rejected: ${blockedProbe}` });
         return;
       }
 

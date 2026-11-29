@@ -1,6 +1,8 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import Toaster from './components/Toaster';
+import { installNonBlockingAlert } from './services/notify';
 import { LanguageProvider } from './contexts/LanguageContext';
 
 // Global error handling to swallow harmless websocket/HMR connection exceptions inside iframe
@@ -26,6 +28,9 @@ if (typeof window !== 'undefined') {
   });
 }
 
+// Replace blocking window.alert() with the toast bus before any component runs.
+installNonBlockingAlert();
+
 const rootElement = document.getElementById('root');
 if (!rootElement) {
   throw new Error("Could not find root element to mount to");
@@ -36,6 +41,7 @@ root.render(
   <React.StrictMode>
     <LanguageProvider>
       <App />
+      <Toaster />
     </LanguageProvider>
   </React.StrictMode>
 );

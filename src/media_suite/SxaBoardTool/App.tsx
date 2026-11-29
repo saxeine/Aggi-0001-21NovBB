@@ -10,17 +10,17 @@ import {
 import JSZip from 'jszip';
 import { jsPDF } from 'jspdf';
 import UploadModal from './components/UploadModal';
-import FrameEdit from './components/FrameEdit';
-import GridEdit from './components/GridEdit';
+import FrameEdit from '../shared/components/FrameEdit';
+import GridEdit from '../shared/components/GridEdit';
 import ScreenplayWriter from './components/ScreenplayWriter';
 import { Slide, AspectRatioKey, TransitionStyle, COLOR_LABELS, SHOT_TYPES, PlaybackTrack } from './types';
 import { ASPECT_RATIOS, GRADIENT_PRESETS } from './constants';
-import { useAudio } from './useAudio';
-import { cn } from './utils/cn';
-import { db, handleFirestoreError, OperationType } from './lib/firebase';
+import { useAudio } from '../shared/useAudio';
+import { cn } from '../shared/utils/cn';
+import { db, handleFirestoreError, OperationType } from '../shared/lib/firebase';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { getStorage, ref, uploadString, getDownloadURL } from 'firebase/storage';
-import { resizeImage } from './utils/image';
+import { resizeImage } from '../shared/utils/image';
 
 const storage = getStorage();
 

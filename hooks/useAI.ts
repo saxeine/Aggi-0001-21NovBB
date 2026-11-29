@@ -1,5 +1,5 @@
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import { Session, Message, MediaItem, ThemeSettings } from '../types';
 import { generateResponse as generateGeminiResponse, generateSuggestions as generateGeminiSuggestions, updateCache, generateMindMapJson, generateTagsForMedia } from '../services/gemini';
 import { generateOllamaResponse, generateOllamaSuggestions, OllamaError } from '../services/ollama';
@@ -80,6 +80,16 @@ export const useAI = (
     const [isLoading, setIsLoading] = useState(false);
     const [isSuggestionsLoading, setIsSuggestionsLoading] = useState(false);
     const [isMindMapLoading, setIsMindMapLoading] = useState(false);
+
+    // Abort machinery: without this a user who navigates away or hits Stop keeps
+    // occupying a server concurrency slot until the upstream model finishes.
+    const abortRef = useRef<AbortController | null>(null);
+
+    const cancelRequest = useCallback(() => {
+        abortRef.current?.abort();
+        abortRef.current = null;
+        setIsLoading(false);
+    }, []);
 
     const generateSuggestionsForSession = useCallback(async (sessionId: string, items: MediaItem[]) => {
         if (items.length === 0) {
@@ -163,6 +173,12 @@ export const useAI = (
         updateActiveSession(s => ({ ...s, history: [...s.history, userMsg] }));
         if (!messageContent) setInput('');
         setIsLoading(true);
+
+        // Supersede any in-flight request, then track this one so it can be aborted.
+        abortRef.current?.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
+        const signal = controller.signal;
     
         try {
           const currentHistory = [...activeSession.history, userMsg];
@@ -187,6 +203,7 @@ export const useAI = (
                 updateActiveSession(s => ({ ...s, history: [...s.history, modelMsg] }));
 
                 for await (const chunk of generator) {
+                    if (signal.aborted) break;
                     responseText += chunk;
                     updateActiveSession(s => ({
                       ...s,
@@ -275,6 +292,7 @@ export const useAI = (
           };
           updateActiveSession(s => ({ ...s, history: [...s.history, errorMsg] }));
         } finally {
+          if (abortRef.current === controller) abortRef.current = null;
           setIsLoading(false);
         }
     };
@@ -315,6 +333,7 @@ export const useAI = (
         generateSuggestionsForSession,
         autoTagMediaItems,
         generateMindMap,
-        isMindMapLoading
+        isMindMapLoading,
+        cancelRequest
     };
 };

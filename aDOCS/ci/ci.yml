@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Cancel superseded runs on the same ref so pushes don't queue up.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: typecheck · test · build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      # `npm ci` uses the committed lockfile, so a dependency change that isn't
+      # reflected there fails here instead of on someone's laptop.
+      - name: Install
+        run: npm ci
+
+      # tsconfig has `strict: true` — this is the main safety net.
+      - name: Typecheck
+        run: npm run lint
+
+      # Fails if anyone reintroduces `allow read, write: if true` on a
+      # user-data collection (see firestore.rules history).
+      - name: Firestore rules lint
+        run: npm run lint:rules
+
+      # 80 MAGGI pipeline assertions + 9 toast-bus assertions.
+      - name: Unit + integration tests
+        run: npm run test:maggi
+
+      # Catches Tailwind/PostCSS and bundling regressions that typecheck misses.
+      - name: Build
+        run: npm run build

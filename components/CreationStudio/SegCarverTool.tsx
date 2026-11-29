@@ -102,7 +102,7 @@ export function SegCarverTool() {
           }
           setStoryboardSlots(parsed);
           
-          const newSlices = [];
+          const newSlices: Array<{ name: string; url: string }> = [];
           parsed.forEach((slot, idx) => {
              if (slot.url && !newSlices.find(s => s.url === slot.url)) {
                  newSlices.push({ name: `Imported-${idx}`, url: slot.url });

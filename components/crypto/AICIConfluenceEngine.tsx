@@ -581,7 +581,7 @@ export const AICIConfluenceEngine: React.FC<AICIConfluenceEngineProps> = ({
                 <div className="space-y-0.5">
                   <span className="text-[8px] text-slate-500 font-bold uppercase tracking-wider block">Entry Order</span>
                   <span className="font-mono font-bold text-white block bg-slate-900/50 p-1.5 rounded border border-slate-800">
-                    {signalEngine.entry.toFixed(isJpy ? 2 : 5)}
+                    {(signalEngine.entry ?? 0).toFixed(isJpy ? 2 : 5)}
                   </span>
                 </div>
                 <div className="space-y-0.5">

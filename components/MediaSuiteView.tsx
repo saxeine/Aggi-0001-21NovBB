@@ -83,7 +83,7 @@ export const MediaSuiteView: React.FC<{
   
   useEffect(() => {
     loadUserPreference('mediaSuiteViewMode').then(saved => {
-      if (saved) setViewMode(saved);
+      if (saved) setViewMode(saved as 'icon' | 'compact' | 'strip');
     });
   }, []);
 

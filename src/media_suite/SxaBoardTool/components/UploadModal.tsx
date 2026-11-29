@@ -2,7 +2,7 @@ import React, { useState, useRef } from 'react';
 import { 
   X, Upload, Film, FileVideo, Plus, Sparkles, Image as ImageIcon, AlertTriangle, Play, HelpCircle
 } from 'lucide-react';
-import { cn } from '../utils/cn';
+import { cn } from '../../shared/utils/cn';
 
 interface UploadModalProps {
   onUpload: (files: FileList | File[]) => void;

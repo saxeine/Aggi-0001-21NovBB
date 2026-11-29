@@ -1,0 +1,85 @@
+{
+  "content": [
+    "./index.html",
+    "./index.tsx",
+    "./App.tsx",
+    "./components/**/*.{ts,tsx}",
+    "./hooks/**/*.{ts,tsx}",
+    "./contexts/**/*.{ts,tsx}",
+    "./services/**/*.{ts,tsx}",
+    "./maggi/**/*.{ts,tsx}",
+    "./src/**/*.{ts,tsx}"
+  ],
+  "theme": {
+    "extend": {
+      "colors": {
+        "app": {
+          "bg": "var(--c-bg-app)",
+          "panel": "var(--c-bg-panel)",
+          "card": "var(--c-bg-card)",
+          "input": "var(--c-bg-input)",
+          "border": "var(--c-border)",
+          "text": "var(--c-text-main)",
+          "muted": "var(--c-text-muted)",
+          "dim": "var(--c-text-dim)"
+        },
+        "slate": {
+          "850": "#1e293b"
+        }
+      },
+      "animation": {
+        "pulse-fast": "pulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite",
+        "pulse-soft": "pulseSoft 2s ease-in-out infinite",
+        "fade-in": "fadeIn 0.3s ease-in-out",
+        "marquee": "marquee 60s linear infinite",
+        "board-fade": "boardFade 0.6s cubic-bezier(0.4, 0, 0.2, 1)",
+        "board-slide": "boardSlide 0.5s cubic-bezier(0.4, 0, 0.2, 1)"
+      },
+      "keyframes": {
+        "fadeIn": {
+          "0%": {
+            "opacity": "0"
+          },
+          "100%": {
+            "opacity": "1"
+          }
+        },
+        "marquee": {
+          "0%": {
+            "transform": "translateX(0)"
+          },
+          "100%": {
+            "transform": "translateX(-50%)"
+          }
+        },
+        "pulseSoft": {
+          "0%, 100%": {
+            "opacity": "0.4"
+          },
+          "50%": {
+            "opacity": "0.85"
+          }
+        },
+        "boardFade": {
+          "0%": {
+            "opacity": "0",
+            "transform": "scale(0.98)"
+          },
+          "100%": {
+            "opacity": "1",
+            "transform": "scale(1)"
+          }
+        },
+        "boardSlide": {
+          "0%": {
+            "transform": "translateX(100%)"
+          },
+          "100%": {
+            "transform": "translateX(0)"
+          }
+        }
+      }
+    }
+  },
+  "plugins": []
+}

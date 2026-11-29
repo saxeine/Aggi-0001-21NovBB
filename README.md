@@ -1,5 +1,93 @@
+# MAGGI — Aggi Media Aggregator
 
-# Architecture: Gemini Media Aggregator
+A multi-modal media workspace with a grounded RAG engine (**MAGGI**), a creative
+tool suite, a media suite, and a finance terminal. FreeLLMAPI is the default AI
+brain; Gemini, any OpenAI-compatible endpoint, and Ollama are supported.
+
+---
+
+## Quick start
+
+```bash
+npm ci                 # reproducible install (uses package-lock.json)
+cp .env.example .env   # add GEMINI_API_KEY, and optionally FREELLMAPI_*
+npm run dev            # http://localhost:3000
+```
+
+Then open the app and either use the library as-is, or click **🧠** to open MAGGI.
+
+### Optional: connect FreeLLMAPI as the brain
+
+[FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) pools ~80 free LLM
+providers behind one OpenAI-compatible endpoint.
+
+```bash
+npx freellmapi                                  # dashboard on :3001
+# add provider keys, copy the unified key, then:
+#   MAGGI → Settings → Brain → http://localhost:3001/v1 + freellmapi-xxxx
+# or set it server-side so the key never reaches the browser:
+FREELLMAPI_BASE_URL=http://localhost:3001/v1
+FREELLMAPI_API_KEY=freellmapi-xxxx
+```
+
+MAGGI works without it (indexing, chunking, retrieval and the offline embedder
+are all local), but answers need *some* brain.
+
+## Scripts
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Dev server with HMR on :3000 |
+| `npm run build` | Client bundle + server bundle into `dist/` |
+| `npm start` | Run the production server |
+| `npm run lint` | `tsc --noEmit` (strict) |
+| `npm run lint:rules` | Firestore rules linter (catches world-readable rules) |
+| `npm run test:maggi` | 89 assertions: RAG pipeline + toast bus |
+| `npm run verify` | Everything CI runs, in one command |
+
+## Architecture at a glance
+
+```
+server.ts                 Express: Gemini proxy, crypto/finance APIs, MAGGI routes, Vite
+server/maggiRoutes.ts     /api/maggi/{chat,chat-stream,embed,extract,probe,health}
+App.tsx                   Shell + view routing (library / studio / media / finance / maggi)
+services/maggi/           RAG engine: chunker · BM25 · vectors · retriever · brain · store
+components/MaggiView.tsx  MAGGI UI (chat with citations, sources, settings)
+services/gemini.ts        Legacy context-stuffing path (still used by the older tools)
+services/storage.ts       IndexedDB + Firestore persistence
+firestore.rules           Owner-scoped security rules
+```
+
+Deeper docs: [`aDOCS/MAGGI.md`](aDOCS/MAGGI.md) (RAG design, tuning, API) ·
+[`aDOCS/FIRESTORE-MIGRATION.md`](aDOCS/FIRESTORE-MIGRATION.md) (security rollout) ·
+[`aDOCS/ARCHITECTURE.md`](aDOCS/ARCHITECTURE.md).
+
+## Repository layout notes
+
+- `scripts/legacy/` holds archived one-off codemod scripts and snapshot dumps.
+  Nothing imports them.
+- `src/media_suite/shared/` holds code shared by `FilmStripEditor` and
+  `SxaBoardTool` (previously ~5,200 duplicated lines).
+- Tailwind is compiled by PostCSS at build time (`tailwind.config.js`);
+  there is no CDN script and the app works offline.
+
+## Configuration
+
+All secrets are read from the environment. `.env.example` documents every key:
+
+`GEMINI_API_KEY` · `FREELLMAPI_BASE_URL` · `FREELLMAPI_API_KEY` ·
+`CRYPTOCOMPARE_API_KEY` · `FIREBASE_API_KEY` · `PORT` · `NODE_ENV`
+
+Two safety valves for self-hosted deployments:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `MAGGI_ALLOW_PRIVATE_HOSTS` | `1` | Set to `0` to block loopback/RFC1918 targets for every client-supplied URL (required for a public deployment). |
+| `GEMINI_MIN_SPACING_MS` | `1200` | Per-client throttle for the legacy Gemini path. |
+| `GEMINI_MAX_CONCURRENT` | `2` | Per-client concurrency for the legacy Gemini path. |
+| `GEMINI_MAX_GLOBAL` | `8` | Process-wide concurrency ceiling. |
+
+## Changelog
 
 ## Tooling Naming Convention
 The suite of tools is organized as follows:

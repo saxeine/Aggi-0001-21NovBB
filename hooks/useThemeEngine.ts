@@ -50,7 +50,9 @@ const DEFAULT_SETTINGS: ThemeSettings = {
   model: 'gemini-3.8-flash',
   enableCaching: false,
   geminiApiKey: '',
-  ollamaEndpoint: 'https://than-conflict-caught-asthma.trycloudflare.com',
+  // No hardcoded tunnel: a previous default pointed every fresh install at a
+  // third-party trycloudflare host. Leave empty and let the user configure it.
+  ollamaEndpoint: '',
   ollamaModel: '',
   customBaseUrl: 'https://api.openai.com',
   customApiKey: '',

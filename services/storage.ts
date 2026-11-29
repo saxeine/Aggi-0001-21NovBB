@@ -1,6 +1,6 @@
 import { Session } from '../types';
-import { db, handleFirestoreError, OperationType, firebaseReadyPromise, isFirebaseAvailable } from './firebase';
-import { collection, getDocs, doc, writeBatch, setDoc, deleteDoc } from 'firebase/firestore';
+import { db, auth, handleFirestoreError, OperationType, firebaseReadyPromise, isFirebaseAvailable } from './firebase';
+import { collection, getDocs, doc, writeBatch, setDoc, deleteDoc, query, where } from 'firebase/firestore';
 
 const COLLECTION_NAME = 'sessions';
 const IDB_NAME = 'GeminiMediaAggregatorDB';
@@ -167,26 +167,32 @@ export const getDocFromFirestore = async (collectionName: string, docId: string)
 };
 
 // --- PREFERENCES STORAGE FUNCTIONS ---
-export const saveUserPreference = async (key: string, data: any): Promise<void> => {
+//
+// These are *device* preferences (panel widths, view modes, tool ordering) — not
+// user data. They used to be mirrored into the `user_preferences` Firestore
+// collection on every toggle, which was wrong for three reasons:
+//   1. that collection was world-readable/writable in firestore.rules, so purely
+//      cosmetic UI state was exposed to anyone with the project id;
+//   2. every toggle cost a Firestore write against the free-tier quota;
+//   3. preferences are per-device anyway, so syncing them fought the user.
+//
+// Storage is now local-only. Callers keep the same async API, so nothing else
+// changes. If cross-device sync is ever wanted, add an explicit opt-in and write
+// to a *user-scoped, rule-protected* document instead of a global collection.
+export const saveUserPreference = async (key: string, data: unknown): Promise<void> => {
   try {
     localStorage.setItem(`pref_${key}`, JSON.stringify(data));
-    await saveDocToFirestore('user_preferences', key, { data });
   } catch (e) {
-    console.error("Error saving preference", e);
+    console.error('Error saving preference', e);
   }
 };
 
-export const loadUserPreference = async (key: string): Promise<any> => {
+export const loadUserPreference = async (key: string): Promise<unknown> => {
   try {
-    const cloudData = await getDocFromFirestore('user_preferences', key);
-    if (cloudData && cloudData.data) {
-       localStorage.setItem(`pref_${key}`, JSON.stringify(cloudData.data));
-       return cloudData.data;
-    }
     const local = localStorage.getItem(`pref_${key}`);
     if (local) return JSON.parse(local);
   } catch (e) {
-    console.error("Error loading preference", e);
+    console.error('Error loading preference', e);
   }
   return null;
 };
@@ -207,6 +213,9 @@ export const saveSessionsToDB = async (sessions: Session[]): Promise<void> => {
                 // Explicitly convert Date objects to strings for Firestore compatibility in JSON
                 const preCleanSession = {
                     ...session,
+                    // Owner stamp required by firestore.rules. Anonymous auth gives a
+                    // stable uid for this browser profile, which is what the rules key on.
+                    ownerId: auth?.currentUser?.uid ?? null,
                     history: session.history.map(msg => ({
                         ...msg,
                         timestamp: msg.timestamp instanceof Date ? msg.timestamp.toISOString() : msg.timestamp
@@ -263,7 +272,13 @@ export const loadSessionsFromDB = async (): Promise<Session[]> => {
       const isReady = await firebaseReadyPromise;
       if (isReady && isFirebaseAvailable) {
           try {
-            const querySnapshot = await getDocs(collection(db, COLLECTION_NAME));
+            // Only read this user's own sessions. Without the where clause a client
+            // would request every document in the collection (and the rules would
+            // reject the whole query rather than silently filtering).
+            const currentUid = auth?.currentUser?.uid ?? null;
+            const querySnapshot = currentUid
+              ? await getDocs(query(collection(db, COLLECTION_NAME), where('ownerId', '==', currentUid)))
+              : await getDocs(query(collection(db, COLLECTION_NAME), where('ownerId', '==', null)));
             const sessions: Session[] = [];
             querySnapshot.forEach((doc) => {
               const data = doc.data();
