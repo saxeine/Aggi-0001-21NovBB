@@ -1,7 +1,7 @@
 {
   "name": "gemini-media-aggregator",
   "version": "1.0.0",
-  "description": "Gemini Media Aggregator — creative studio, media suite, finance terminal and office tools in one SPA.",
+  "description": "Gemini Media Aggregator \u2014 creative studio, media suite, finance terminal and office tools in one SPA.",
   "license": "UNLICENSED",
   "private": true,
   "type": "module",
@@ -17,7 +17,8 @@
     "test:maggi:unit": "tsx scripts/maggi-selftest.ts",
     "test:maggi:e2e": "tsx scripts/maggi-integration.ts",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "check:rules": "tsx scripts/check-firestore-rules.ts"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
