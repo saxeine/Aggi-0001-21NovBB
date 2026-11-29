@@ -17,7 +17,7 @@ import { Slide, AspectRatioKey, TransitionStyle, COLOR_LABELS, SHOT_TYPES, Playb
 import { ASPECT_RATIOS, GRADIENT_PRESETS } from '../shared/constants';
 import { useAudio } from '../shared/useAudio';
 import { cn } from '../shared/utils/cn';
-import { db, getFirebaseStorage, handleFirestoreError, OperationType } from '../shared/lib/firebase';
+import { db, auth, getFirebaseStorage, handleFirestoreError, OperationType } from '../shared/lib/firebase';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { ref, uploadString, getDownloadURL } from 'firebase/storage';
 import { resizeImage } from '../shared/utils/image';
@@ -539,6 +539,7 @@ export default function FilmStripEditor({
     if (db) {
       try {
         await setDoc(doc(db, 'storyboards', storyboardId), {
+          ownerId: auth?.currentUser?.uid ?? null,
           slides: slidesToSave,
           folderName: name,
           id: storyboardId,

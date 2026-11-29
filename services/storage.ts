@@ -1,6 +1,6 @@
 import { Session } from '../types';
-import { db, handleFirestoreError, OperationType, firebaseReadyPromise, isFirebaseAvailable } from './firebase';
-import { collection, getDocs, doc, writeBatch, setDoc, deleteDoc } from 'firebase/firestore';
+import { db, auth, handleFirestoreError, OperationType, firebaseReadyPromise, isFirebaseAvailable } from './firebase';
+import { collection, getDocs, doc, writeBatch, setDoc, deleteDoc, query, where } from 'firebase/firestore';
 
 const COLLECTION_NAME = 'sessions';
 const IDB_NAME = 'GeminiMediaAggregatorDB';
@@ -70,8 +70,12 @@ export const saveDocToFirestore = async (collectionName: string, docId: string, 
     try {
       // Remove any undefined fields to prevent Firestore serialization errors
       const cleanData = JSON.parse(JSON.stringify(data));
-      const docRef = doc(db, collectionName, docId);
-      await setDoc(docRef, cleanData);
+      // Owner stamp is what firestore.rules compares against request.auth.uid.
+      // Merge instead of replace so an unrelated write can't strip the owner.
+      const uid = auth?.currentUser?.uid;
+      if (uid) cleanData.ownerId = uid;
+      const docRef = doc(db!, collectionName, docId);
+      await setDoc(docRef, cleanData, { merge: true });
       console.log(`Successfully persisted ${docId} in Firebase collection: ${collectionName}`);
     } catch (e: any) {
       if (e?.code === 'permission-denied' || e?.message?.includes('permission')) {
@@ -119,7 +123,12 @@ export const getDocsFromFirestore = async (collectionName: string): Promise<any[
     const isReady = await firebaseReadyPromise;
     if (!isReady || !isFirebaseAvailable) return [];
     try {
-      const querySnapshot = await getDocs(collection(db, collectionName));
+      // Firestore rejects a list query that could return documents the rules
+      // disallow, so the where() clause is required — not an optimisation.
+      const uid = auth?.currentUser?.uid ?? null;
+      const querySnapshot = await getDocs(
+        query(collection(db!, collectionName), where('ownerId', '==', uid)),
+      );
       const results: any[] = [];
       querySnapshot.forEach((doc) => {
         results.push({ id: doc.id, ...doc.data() });
@@ -207,6 +216,8 @@ export const saveSessionsToDB = async (sessions: Session[]): Promise<void> => {
                 // Explicitly convert Date objects to strings for Firestore compatibility in JSON
                 const preCleanSession = {
                     ...session,
+                    // Required by firestore.rules (ownerId == request.auth.uid).
+                    ownerId: auth?.currentUser?.uid ?? null,
                     history: session.history.map(msg => ({
                         ...msg,
                         timestamp: msg.timestamp instanceof Date ? msg.timestamp.toISOString() : msg.timestamp
@@ -263,7 +274,12 @@ export const loadSessionsFromDB = async (): Promise<Session[]> => {
       const isReady = await firebaseReadyPromise;
       if (isReady && isFirebaseAvailable) {
           try {
-            const querySnapshot = await getDocs(collection(db, COLLECTION_NAME));
+            // Must be filtered to the caller: an unfiltered list query is rejected
+            // outright by the rules rather than silently filtered.
+            const sessionUid = auth?.currentUser?.uid ?? null;
+            const querySnapshot = await getDocs(
+              query(collection(db!, COLLECTION_NAME), where('ownerId', '==', sessionUid)),
+            );
             const sessions: Session[] = [];
             querySnapshot.forEach((doc) => {
               const data = doc.data();

@@ -9,6 +9,15 @@ service cloud.firestore {
     function existing() { return resource.data; }
     function isSignedIn() { return request.auth != null; }
 
+    // --- ownership helpers (used by every user-data collection below) -------
+    // Documents carry an `ownerId` field stamped by services/storage.ts.
+    function ownsExisting() {
+      return isSignedIn() && existing().ownerId == request.auth.uid;
+    }
+    function ownsIncoming() {
+      return isSignedIn() && incoming().ownerId == request.auth.uid;
+    }
+
     function isValidMaggiQuery(data) {
       return data.keys().hasAll(['id', 'userId', 'title', 'query', 'answer', 'pinned', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
@@ -36,7 +45,10 @@ service cloud.firestore {
     }
 
     match /sessions/{sessionId} {
-      allow read, write: if true;
+      allow read:   if ownsExisting();
+      allow create: if ownsIncoming();
+      allow update: if ownsExisting() && ownsIncoming();
+      allow delete: if ownsExisting();
     }
 
     match /test/{documentId} {
@@ -44,27 +56,45 @@ service cloud.firestore {
     }
 
     match /crypto_holdings/{holdingId} {
-      allow read, write: if true;
+      allow read:   if ownsExisting();
+      allow create: if ownsIncoming();
+      allow update: if ownsExisting() && ownsIncoming();
+      allow delete: if ownsExisting();
     }
 
     match /stock_holdings/{holdingId} {
-      allow read, write: if true;
+      allow read:   if ownsExisting();
+      allow create: if ownsIncoming();
+      allow update: if ownsExisting() && ownsIncoming();
+      allow delete: if ownsExisting();
     }
 
     match /forex_holdings/{holdingId} {
-      allow read, write: if true;
+      allow read:   if ownsExisting();
+      allow create: if ownsIncoming();
+      allow update: if ownsExisting() && ownsIncoming();
+      allow delete: if ownsExisting();
     }
 
     match /settings/{settingId} {
-      allow read, write: if true;
+      allow read:   if ownsExisting();
+      allow create: if ownsIncoming();
+      allow update: if ownsExisting() && ownsIncoming();
+      allow delete: if ownsExisting();
     }
 
     match /user_preferences/{prefId} {
-      allow read, write: if true;
+      allow read:   if ownsExisting();
+      allow create: if ownsIncoming();
+      allow update: if ownsExisting() && ownsIncoming();
+      allow delete: if ownsExisting();
     }
 
     match /storyboards/{storyboardId} {
-      allow read, write: if true;
+      allow read:   if ownsExisting();
+      allow create: if ownsIncoming();
+      allow update: if ownsExisting() && ownsIncoming();
+      allow delete: if ownsExisting();
     }
 
     match /travel_intell_reports/{reportId} {
